@@ -56,14 +56,14 @@
     <div class="card">
       <label for="manualId">Manual fallback (if QR won't scan)</label>
       <div class="row">
-        <input id="manualId" type="text" placeholder="e.g. TRIP-001" />
+        <input id="manualId" type="text" inputmode="numeric" placeholder="e.g. 101" />
         <button id="manualBtn">Check In</button>
       </div>
     </div>
   </div>
 
   <script>
-    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwTYZcoPEMPi-oQ_EaTIPnFR3D74GqcMKAY93AwCg5XFmbUxKUom9Cos_tavkmNInW3sg/exec";
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbySZq1adP180lckrtU141fyc9A5lJ6QW5CjpptPtmSbkmRlsQvnAdG86NT1arV1F4rG/exec";
 
     const pinInput = document.getElementById("pin");
     const statusBox = document.getElementById("status");
