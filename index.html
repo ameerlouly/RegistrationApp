@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Field Trip Check-In</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; justify-content: center; padding: 16px; }
+    .app { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0; font-size: 1.25rem; text-align: center; }
+    .card { background: #1e293b; border-radius: 14px; padding: 14px; }
+    #reader { width: 100%; border-radius: 10px; overflow: hidden; background: #000; }
+    .row { display: flex; gap: 8px; }
+    input {
+      flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #334155;
+      background: #0f172a; color: #fff; font-size: 1rem;
+    }
+    button {
+      padding: 12px 16px; border-radius: 10px; border: none; font-weight: 600;
+      background: #3b82f6; color: #fff; font-size: 0.95rem; cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #status {
+      padding: 16px; border-radius: 12px; text-align: center; font-weight: 600;
+      min-height: 76px; display: flex; flex-direction: column; justify-content: center;
+      background: #1e293b; border: 2px solid #334155;
+    }
+    .success { background: #064e3b !important; border-color: #10b981 !important; color: #ecfdf5; }
+    .duplicate { background: #78350f !important; border-color: #f59e0b !important; color: #fffbeb; }
+    .error, .not_found { background: #7f1d1d !important; border-color: #ef4444 !important; color: #fef2f2; }
+    .sub { font-size: 0.85rem; font-weight: 400; opacity: 0.9; margin-top: 4px; }
+    label { font-size: 0.8rem; color: #94a3b8; display: block; margin-bottom: 6px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Field Trip Check-In</h1>
+
+    <div class="card">
+      <label for="pin">Organizer PIN (saved on this phone)</label>
+      <input id="pin" type="password" inputmode="numeric" placeholder="Enter PIN" />
+    </div>
+
+    <div id="status">
+      <div id="statusTitle">Ready to scan</div>
+      <div id="statusSub" class="sub">Point camera at a participant QR code</div>
+    </div>
+
+    <div class="card">
+      <div id="reader"></div>
+      <button id="startBtn" style="width:100%; margin-top:10px;">Start Camera</button>
+    </div>
+
+    <div class="card">
+      <label for="manualId">Manual fallback (if QR won't scan)</label>
+      <div class="row">
+        <input id="manualId" type="text" placeholder="e.g. TRIP-001" />
+        <button id="manualBtn">Check In</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwTYZcoPEMPi-oQ_EaTIPnFR3D74GqcMKAY93AwCg5XFmbUxKUom9Cos_tavkmNInW3sg/exec";
+
+    const pinInput = document.getElementById("pin");
+    const statusBox = document.getElementById("status");
+    const statusTitle = document.getElementById("statusTitle");
+    const statusSub = document.getElementById("statusSub");
+    const startBtn = document.getElementById("startBtn");
+    const manualInput = document.getElementById("manualId");
+    const manualBtn = document.getElementById("manualBtn");
+
+    pinInput.value = localStorage.getItem("trip_organizer_pin") || "";
+    pinInput.addEventListener("input", () => {
+      localStorage.setItem("trip_organizer_pin", pinInput.value.trim());
+    });
+
+    let isBusy = false;
+    let lastCode = "";
+    let lastScanTime = 0;
+
+    function setStatus(type, title, sub = "") {
+      statusBox.className = type || "";
+      statusTitle.textContent = title;
+      statusSub.textContent = sub;
+    }
+
+    async function checkIn(rawTicket) {
+      if (!SCRIPT_URL.startsWith("https://script.google.com/")) {
+        setStatus("error", "Setup Incomplete", "Paste your Apps Script /exec URL into index.html");
+        return;
+      }
+
+      const pin = pinInput.value.trim();
+      if (!pin) {
+        setStatus("error", "Enter Organizer PIN first");
+        return;
+      }
+
+      isBusy = true;
+      setStatus("", "Verifying...", rawTicket);
+
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ pin, ticket: rawTicket })
+        });
+        const data = await res.json();
+
+        if (data.status === "success") {
+          setStatus("success", `Checked In: ${data.name}`, `${data.ticketId} — ${data.message}`);
+        } else if (data.status === "duplicate") {
+          setStatus("duplicate", `Already Checked In: ${data.name}`, data.ticketId);
+        } else if (data.status === "not_found") {
+          setStatus("not_found", "Ticket Not Found", data.ticketId);
+        } else {
+          setStatus("error", "Error", data.message || "Check-in failed");
+        }
+      } catch (err) {
+        setStatus("error", "Network Error", "Check internet connection and Script URL");
+      } finally {
+        setTimeout(() => { isBusy = false; }, 1800);
+      }
+    }
+
+    startBtn.addEventListener("click", async () => {
+      startBtn.disabled = true;
+      startBtn.textContent = "Starting camera...";
+      const scanner = new Html5Qrcode("reader");
+
+      try {
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (decodedText) => {
+            const now = Date.now();
+            if (isBusy) return;
+            if (decodedText === lastCode && now - lastScanTime < 4000) return;
+            lastCode = decodedText;
+            lastScanTime = now;
+            checkIn(decodedText);
+          }
+        );
+        startBtn.style.display = "none";
+      } catch (err) {
+        startBtn.disabled = false;
+        startBtn.textContent = "Start Camera";
+        setStatus("error", "Camera Blocked", "Allow camera access in your browser settings");
+      }
+    });
+
+    manualBtn.addEventListener("click", () => {
+      const code = manualInput.value.trim();
+      if (!code || isBusy) return;
+      manualInput.value = "";
+      checkIn(code);
+    });
+  </script>
+</body>
+</html>
