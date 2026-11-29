@@ -131,12 +131,22 @@
       font-size: 1.65rem;
       font-weight: 800;
       line-height: 1.2;
-      margin-bottom: 6px;
+      margin-bottom: 4px;
       word-break: break-word;
     }
+    .result-uni {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+      opacity: 0.95;
+      word-break: break-word;
+    }
+    .result-uni:empty {
+      display: none;
+    }
     .result-meta {
-      font-size: 0.92rem;
-      opacity: 0.9;
+      font-size: 0.9rem;
+      opacity: 0.85;
     }
 
     /* Recent Scans History Table */
@@ -168,6 +178,7 @@
       text-align: left;
       padding: 9px 8px;
       border-bottom: 1px solid #e5e7eb;
+      vertical-align: top;
     }
     th {
       font-size: 0.75rem;
@@ -177,6 +188,11 @@
       background: #f9fafb;
     }
     tr:last-child td { border-bottom: none; }
+    .sub-uni {
+      font-size: 0.78rem;
+      color: #6b7280;
+      margin-top: 2px;
+    }
     .badge {
       display: inline-block;
       padding: 3px 8px;
@@ -199,7 +215,7 @@
   <div class="container">
     <!-- Organizer PIN -->
     <div class="card">
-      <h1>Visit VOIS Check-In</h1>
+      <h1>Event Check-In</h1>
       <label for="pinInput">Organizer PIN</label>
       <input id="pinInput" type="password" inputmode="numeric" placeholder="Enter PIN" />
     </div>
@@ -208,6 +224,7 @@
     <div id="resultCard" class="result-card" role="status" aria-live="polite">
       <div id="resStatus" class="result-status"></div>
       <div id="resName" class="result-name"></div>
+      <div id="resUni" class="result-uni"></div>
       <div id="resMeta" class="result-meta"></div>
     </div>
 
@@ -219,11 +236,11 @@
       <div id="reader"></div>
     </div>
 
-    <!-- Manual Entry -->
+    <!-- Manual Entry (Auto-submits at 3 characters) -->
     <div class="card">
-      <label for="manualId">Manual Ticket ID</label>
+      <label for="manualId">Manual Ticket ID (auto-submits at 3 characters)</label>
       <div class="row">
-        <input id="manualId" type="text" inputmode="numeric" placeholder="e.g. 101" />
+        <input id="manualId" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 101" />
         <button id="manualBtn" type="button">Check In</button>
       </div>
     </div>
@@ -240,7 +257,7 @@
             <tr>
               <th>Time</th>
               <th>ID</th>
-              <th>Name</th>
+              <th>Attendee</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -264,6 +281,7 @@
     const resultCard = document.getElementById("resultCard");
     const resStatus = document.getElementById("resStatus");
     const resName = document.getElementById("resName");
+    const resUni = document.getElementById("resUni");
     const resMeta = document.getElementById("resMeta");
     const historyBody = document.getElementById("historyBody");
     const historyCount = document.getElementById("historyCount");
@@ -275,7 +293,6 @@
     let lastCode = "";
     let lastCodeAt = 0;
 
-    // Restore saved PIN and scan history
     pinInput.value = localStorage.getItem(PIN_KEY) || "";
     pinInput.addEventListener("input", () => {
       localStorage.setItem(PIN_KEY, pinInput.value.trim());
@@ -315,7 +332,10 @@
         <tr>
           <td>${escapeHtml(item.time)}</td>
           <td><strong>${escapeHtml(item.ticketId)}</strong></td>
-          <td>${escapeHtml(item.name)}</td>
+          <td>
+            <div>${escapeHtml(item.name)}</div>
+            ${item.university ? `<div class="sub-uni">${escapeHtml(item.university)}</div>` : ""}
+          </td>
           <td><span class="badge ${escapeHtml(item.badgeClass)}">${escapeHtml(item.statusLabel)}</span></td>
         </tr>
       `).join("");
@@ -328,19 +348,20 @@
       renderHistory();
     }
 
-    function showResult(type, statusText, nameText, metaText) {
+    function showResult(type, statusText, nameText, uniText, metaText) {
       resultCard.className = "result-card show " + type;
       resStatus.textContent = statusText;
       resName.textContent = nameText;
+      resUni.textContent = uniText || "";
       resMeta.textContent = metaText;
     }
 
-    async function checkIn(ticket) {
+    async function checkIn(ticket, fromManual = false) {
       const cleanTicket = String(ticket || "").trim();
       const pin = pinInput.value.trim();
 
       if (!pin) {
-        showResult("error", "Missing PIN", "Enter Organizer PIN", "Type the PIN at the top before checking in.");
+        showResult("error", "Missing PIN", "Enter Organizer PIN", "", "Type the PIN at the top before checking in.");
         pinInput.focus();
         return;
       }
@@ -348,7 +369,8 @@
 
       isSubmitting = true;
       manualBtn.disabled = true;
-      showResult("loading", "Checking...", "Ticket #" + cleanTicket, "Verifying against sheet...");
+      if (fromManual) manualId.value = "";
+      showResult("loading", "Checking...", "Ticket #" + cleanTicket, "", "Verifying against sheet...");
 
       const nowTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -362,6 +384,7 @@
 
         const data = await res.json();
         const displayName = data.name || "—";
+        const displayUni = data.university || "";
 
         if (data.status === "success") {
           if (navigator.vibrate) navigator.vibrate(100);
@@ -369,61 +392,73 @@
             "success",
             "Checked In",
             displayName,
+            displayUni,
             "Ticket #" + (data.ticketId || cleanTicket) + " • " + (data.message || "Checked in")
           );
           addHistoryEntry({
             time: nowTime,
             ticketId: data.ticketId || cleanTicket,
             name: displayName,
+            university: displayUni,
             statusLabel: "Checked In",
             badgeClass: "success"
           });
-          manualId.value = "";
         } else if (data.status === "duplicate") {
           if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
           showResult(
             "duplicate",
             "Already Checked In",
             displayName,
+            displayUni,
             "Ticket #" + (data.ticketId || cleanTicket) + " • " + (data.message || "Already scanned")
           );
           addHistoryEntry({
             time: nowTime,
             ticketId: data.ticketId || cleanTicket,
             name: displayName,
+            university: displayUni,
             statusLabel: "Duplicate",
             badgeClass: "duplicate"
           });
-          manualId.value = "";
         } else if (data.status === "not_found") {
           showResult(
             "error",
             "Not Found",
             "Ticket #" + cleanTicket,
+            "",
             data.message || "Ticket not found"
           );
           addHistoryEntry({
             time: nowTime,
             ticketId: cleanTicket,
             name: "Unknown",
+            university: "",
             statusLabel: "Not Found",
             badgeClass: "error"
           });
         } else {
-          showResult("error", "Error", "Check-In Failed", data.message || "Unexpected response");
+          showResult("error", "Error", "Check-In Failed", "", data.message || "Unexpected response");
         }
       } catch (err) {
-        showResult("error", "Network Error", "Could Not Reach Sheet", err.message);
+        showResult("error", "Network Error", "Could Not Reach Sheet", "", err.message);
       } finally {
         isSubmitting = false;
         manualBtn.disabled = false;
       }
     }
 
-    // Manual entry events
-    manualBtn.addEventListener("click", () => checkIn(manualId.value));
+    // Auto-submit as soon as 3 characters are entered in Manual Ticket ID
+    manualId.addEventListener("input", () => {
+      const val = manualId.value.trim();
+      if (val.length === 3 && !isSubmitting) {
+        checkIn(val, true);
+      }
+    });
+
+    // Fallback manual button and Enter key
+    manualBtn.addEventListener("click", () => checkIn(manualId.value, true));
     manualId.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") checkIn(manualId.value);
+      if (e.key === "Enter") checkIn(manualId.value, true);
     });
 
     // Camera scanner toggle with 3-second duplicate-scan cooldown
@@ -447,18 +482,17 @@
             if (decodedText === lastCode && now - lastCodeAt < 3000) return;
             lastCode = decodedText;
             lastCodeAt = now;
-            checkIn(decodedText);
+            checkIn(decodedText, false);
           }
         );
         isScanning = true;
         toggleScanBtn.textContent = "Stop Camera Scanner";
         toggleScanBtn.classList.add("secondary");
       } catch (err) {
-        showResult("error", "Camera Error", "Cannot Open Camera", err.message || String(err));
+        showResult("error", "Camera Error", "Cannot Open Camera", "", err.message || String(err));
       }
     });
 
-    // Clear history button
     clearHistoryBtn.addEventListener("click", () => {
       localStorage.removeItem(HISTORY_KEY);
       renderHistory();
